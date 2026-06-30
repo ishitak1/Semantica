@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Semantica</title>
+  <style>
+    body {
+      font-family: monospace;
+      max-width: 680px;
+      margin: 80px auto;
+      padding: 0 20px;
+      background: #fff;
+      color: #111;
+    }
+
+    h1 {
+      font-size: 18px;
+      font-weight: normal;
+      margin-bottom: 4px;
+    }
+
+    .sub {
+      font-size: 13px;
+      color: #999;
+      margin-bottom: 40px;
+    }
+
+    .upload-area {
+      border: 1px dashed #ccc;
+      padding: 24px;
+      text-align: center;
+      margin-bottom: 16px;
+      cursor: pointer;
+      transition: border-color 0.2s;
+    }
+
+    .upload-area:hover { border-color: #111; }
+    .upload-area.dragging { border-color: #111; background: #f9f9f9; }
+
+    .upload-label {
+      font-size: 13px;
+      color: #999;
+    }
+
+    .upload-status {
+      font-size: 12px;
+      margin-top: 10px;
+      color: #999;
+    }
+
+    .upload-status.success { color: #111; }
+    .upload-status.error { color: #c00; }
+
+    /* File tags */
+    .file-list {
+      margin-bottom: 32px;
+      min-height: 0;
+    }
+
+    .file-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #555;
+      border: 1px solid #ddd;
+      padding: 4px 10px;
+      margin: 4px 4px 4px 0;
+      border-radius: 2px;
+    }
+
+    .file-tag button {
+      font-size: 12px;
+      color: #999;
+      border: none;
+      border-bottom: none;
+      padding: 0;
+      cursor: pointer;
+      line-height: 1;
+    }
+
+    .file-tag button:hover { color: #c00; }
+
+    /* Search */
+    .row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 40px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      font-family: monospace;
+      font-size: 14px;
+      padding: 8px 0;
+      border: none;
+      border-bottom: 1px solid #111;
+      outline: none;
+      background: transparent;
+    }
+
+    button {
+      font-family: monospace;
+      font-size: 14px;
+      background: none;
+      border: none;
+      border-bottom: 1px solid #111;
+      cursor: pointer;
+      color: #111;
+      padding: 8px 0;
+    }
+
+    button:hover { color: #555; }
+    button:disabled { color: #ccc; border-color: #ccc; cursor: not-allowed; }
+
+    /* Results */
+    .result { margin-bottom: 36px; }
+
+    .result-meta {
+      font-size: 12px;
+      color: #999;
+      margin-bottom: 8px;
+    }
+
+    .result-text {
+      font-size: 14px;
+      line-height: 1.7;
+      color: #222;
+    }
+
+    .page-link {
+      display: inline-block;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #999;
+      text-decoration: none;
+    }
+
+    .page-link:hover { color: #111; }
+
+    .divider {
+      border: none;
+      border-top: 1px solid #eee;
+      margin: 28px 0;
+    }
+
+    .status { font-size: 13px; color: #999; }
+  </style>
+</head>
+<body>
+
+  <h1>semantica</h1>
+  <p class="sub">search your documents by meaning, not keywords.</p>
+
+  <!-- Upload Section -->
+  <div class="upload-area" id="uploadArea" onclick="document.getElementById('fileInput').click()">
+    <input
+      type="file"
+      id="fileInput"
+      accept=".pdf"
+      style="display:none"
+      onchange="uploadFile(this.files[0])"
+    />
+    <p class="upload-label">drop a pdf here or click to upload</p>
+    <p class="upload-status" id="uploadStatus"></p>
+  </div>
+
+  <!-- Indexed files list -->
+  <div class="file-list" id="fileList"></div>
+
+  <!-- Search Section -->
+  <div class="row">
+    <input
+      type="text"
+      id="queryInput"
+      placeholder="ask something..."
+      onkeydown="if(event.key === 'Enter') runSearch()"
+    />
+    <button id="searchBtn" onclick="runSearch()">search</button>
+  </div>
+
+  <div id="results"></div>
+
+  <script>
+    // Drag and drop
+    const uploadArea = document.getElementById("uploadArea");
+
+    uploadArea.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      uploadArea.classList.add("dragging");
+    });
+
+    uploadArea.addEventListener("dragleave", () => {
+      uploadArea.classList.remove("dragging");
+    });
+
+    uploadArea.addEventListener("drop", (e) => {
+      e.preventDefault();
+      uploadArea.classList.remove("dragging");
+      const file = e.dataTransfer.files[0];
+      if (file && file.name.endsWith(".pdf")) {
+        uploadFile(file);
+      } else {
+        setUploadStatus("only pdf files are supported", "error");
+      }
+    });
+
+
+    async function uploadFile(file) {
+      if (!file) return;
+
+      setUploadStatus(`uploading ${file.name}...`, "");
+
+      const formData = new FormData();
+      formData.append("file", file);
+
+      try {
+        const response = await fetch("/upload", {
+          method: "POST",
+          body: formData
+        });
+
+        const data = await response.json();
+
+        if (data.error) {
+          setUploadStatus(data.error, "error");
+        } else {
+          setUploadStatus(`✓ ${data.message}`, "success");
+          loadFiles(); // refresh file list after upload
+        }
+
+      } catch (err) {
+        setUploadStatus("upload failed. is the server running?", "error");
+      }
+    }
+
+
+    function setUploadStatus(message, type) {
+      const el = document.getElementById("uploadStatus");
+      el.textContent = message;
+      el.className = "upload-status " + type;
+    }
+
+
+    async function loadFiles() {
+      const response = await fetch("/files");
+      const data = await response.json();
+      renderFiles(data.files);
+    }
+
+
+    function renderFiles(files) {
+      const el = document.getElementById("fileList");
+      if (files.length === 0) {
+        el.innerHTML = "";
+        return;
+      }
+      el.innerHTML = files.map(f => `
+        <span class="file-tag">
+          ${f}
+          <button onclick="removeFile('${f}')" title="remove">✕</button>
+        </span>
+      `).join("");
+    }
+
+
+    async function removeFile(filename) {
+      const response = await fetch(`/files/${encodeURIComponent(filename)}`, {
+        method: "DELETE"
+      });
+      const data = await response.json();
+      if (data.success) {
+        loadFiles();
+      }
+    }
+
+
+    async function runSearch() {
+      const input = document.getElementById("queryInput");
+      const resultsDiv = document.getElementById("results");
+      const btn = document.getElementById("searchBtn");
+      const query = input.value.trim();
+
+      if (!query) return;
+
+      btn.disabled = true;
+      btn.textContent = "searching...";
+      resultsDiv.innerHTML = '<p class="status">searching...</p>';
+
+      try {
+        const response = await fetch("/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: query, k: 5 })
+        });
+
+        const data = await response.json();
+
+        if (data.error) {
+          resultsDiv.innerHTML = `<p class="status">${data.error}</p>`;
+          return;
+        }
+
+        if (data.results.length === 0) {
+          resultsDiv.innerHTML = '<p class="status">nothing found.</p>';
+          return;
+        }
+
+        resultsDiv.innerHTML = data.results.map((r, i) => `
+          <div class="result">
+            <div class="result-meta">
+              page ${r.page} &middot; ${r.score}% match &middot; ${r.source}
+            </div>
+            <p class="result-text">${r.text}</p>
+            <a class="page-link" href="/pdf/${r.source}#page=${r.page}" target="_blank">
+              open at page ${r.page} →
+            </a>
+          </div>
+          ${i < data.results.length - 1 ? '<hr class="divider">' : ''}
+        `).join("");
+
+      } catch (err) {
+        resultsDiv.innerHTML = '<p class="status">something went wrong. is the server running?</p>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "search";
+      }
+    }
+
+    // Load files when page opens
+    loadFiles();
+  </script>
+
+</body>
+</html>
